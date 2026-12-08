@@ -22,4 +22,19 @@ class AccountServiceTest {
         assertEquals("ROLE_SHOPPER", details.getAuthorities().iterator().next().getAuthority());
         verify(users).findByEmail(u.email);
     }
+
+    @Test
+    void existingAdministratorIsFoundWhenTheConfiguredEmailHasSpacesOrCapitals() {
+        Users users = mock(Users.class);
+        var admin = new Models.User();
+        admin.email = "admin@basketwise.local";
+        when(users.findByEmail(admin.email)).thenReturn(Optional.of(admin));
+        var seed = new SeedData(null, null, null, users, null);
+        seed.adminEmail = "  Admin@Basketwise.local ";
+        seed.adminPassword = "long-enough-password";
+        seed.seed = false;
+        seed.run();
+        verify(users).findByEmail(admin.email);
+        verify(users, never()).save(any());
+    }
 }

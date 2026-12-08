@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Plus, Minus, Trash2, ArrowRight, Save } from "lucide-react";
 import {
@@ -17,7 +17,43 @@ import {
   BrowseLink,
   LocalitySelect,
 } from "../ui";
-import { money, expiryStatus, type Product } from "../types";
+import {
+  money,
+  expiryStatus,
+  validExpiryDate,
+  EXPIRY_MIN,
+  EXPIRY_MAX,
+  type Product,
+} from "../types";
+// Keeps the typed text while it is empty or mid-edit, so clearing the field
+// does not snap it back to 1. Whole numbers are committed as they are typed.
+export function QuantityInput({
+  label,
+  quantity,
+  onChange,
+}: {
+  label: string;
+  quantity: number;
+  onChange: (quantity: number) => void;
+}) {
+  const [text, setText] = useState(String(quantity));
+  useEffect(() => setText(String(quantity)), [quantity]);
+  return (
+    <input
+      aria-label={label}
+      type="number"
+      min={1}
+      max={999}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value !== "" && Number.isInteger(n) && n >= 1) onChange(n);
+      }}
+      onBlur={() => setText(String(quantity))}
+    />
+  );
+}
 export default function GroceryList() {
   const { data, isLoading, error } = useCatalog();
   const draft = useAppSelector((s) => s.draft);
@@ -34,6 +70,7 @@ export default function GroceryList() {
   const expiryTones = draft.items.map((l) => expiryStatus(l.expiryDate)?.tone);
   const expiredCount = expiryTones.filter((t) => t === "expired").length;
   const soonCount = expiryTones.filter((t) => t === "soon").length;
+  const validExpiry = draft.items.every((l) => validExpiryDate(l.expiryDate));
   const validBudget =
     draft.budget === null ||
     (Number.isSafeInteger(draft.budget) &&
@@ -162,6 +199,9 @@ export default function GroceryList() {
                         <input
                           type="date"
                           aria-label={`Expiry date for ${p?.name}`}
+                          min={EXPIRY_MIN}
+                          max={EXPIRY_MAX}
+                          aria-invalid={!validExpiryDate(line.expiryDate)}
                           value={line.expiryDate ?? ""}
                           onChange={(e) =>
                             dispatch(
@@ -194,19 +234,11 @@ export default function GroceryList() {
                       >
                         <Minus size={14} />
                       </button>
-                      <input
-                        aria-label={`Quantity for ${p?.name}`}
-                        type="number"
-                        min={1}
-                        max={999}
-                        value={line.quantity}
-                        onChange={(e) =>
-                          dispatch(
-                            actions.quantity({
-                              ...line,
-                              quantity: Number(e.target.value) || 1,
-                            }),
-                          )
+                      <QuantityInput
+                        label={`Quantity for ${p?.name}`}
+                        quantity={line.quantity}
+                        onChange={(quantity) =>
+                          dispatch(actions.quantity({ ...line, quantity }))
                         }
                       />
                       <button
@@ -276,9 +308,20 @@ export default function GroceryList() {
               Enter a budget between ₹0 and ₹1,00,00,000.
             </p>
           ) : null}
+          {!validExpiry ? (
+            <p role="alert" className="notice error">
+              Enter expiry dates between 1 Jan 2000 and 31 Dec 2099, or leave
+              them empty.
+            </p>
+          ) : null}
           <button
             className="button primary full"
-            disabled={!draft.items.length || !draft.name.trim() || !validBudget}
+            disabled={
+              !draft.items.length ||
+              !draft.name.trim() ||
+              !validBudget ||
+              !validExpiry
+            }
             onClick={() => navigate("/compare")}
           >
             Compare my basket <ArrowRight size={16} />
@@ -289,7 +332,8 @@ export default function GroceryList() {
               !draft.items.length ||
               !draft.name.trim() ||
               saving ||
-              !validBudget
+              !validBudget ||
+              !validExpiry
             }
             onClick={() => void save()}
           >
@@ -303,7 +347,8 @@ export default function GroceryList() {
                 !draft.items.length ||
                 !draft.name.trim() ||
                 saving ||
-                !validBudget
+                !validBudget ||
+                !validExpiry
               }
               onClick={() => void save(true)}
             >

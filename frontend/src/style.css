@@ -1216,6 +1216,10 @@ textarea {
   padding: 6px 8px;
   font-size: 11px;
 }
+.list-expiry label input[aria-invalid="true"] {
+  border-color: #c4553f;
+  background: #fff7f5;
+}
 .expiry-badge {
   display: inline-block;
   border-radius: 4px;
