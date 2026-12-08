@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.*;
+import java.util.Locale;
 
 @Component
 public class SeedData implements CommandLineRunner {
@@ -43,14 +44,15 @@ public class SeedData implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        if (!adminEmail.isBlank()
+        String email = adminEmail.trim().toLowerCase(Locale.ROOT);
+        if (!email.isEmpty()
                 && !adminPassword.isBlank()
-                && users.findByEmail(adminEmail.toLowerCase()).isEmpty()) {
+                && users.findByEmail(email).isEmpty()) {
             if (adminPassword.length() < 12)
                 throw new IllegalArgumentException(
                         "Initial admin password must have at least 12 characters");
             var u = new User();
-            u.email = adminEmail.trim().toLowerCase();
+            u.email = email;
             u.name = "Catalog administrator";
             u.role = "ADMIN";
             u.passwordHash = encoder.encode(adminPassword);

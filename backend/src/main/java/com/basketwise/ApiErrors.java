@@ -1,8 +1,11 @@
 package com.basketwise;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
+
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.*;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.*;
@@ -10,6 +13,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class ApiErrors {
@@ -46,9 +50,25 @@ public class ApiErrors {
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    ResponseEntity<?> malformed() {
+    ResponseEntity<?> malformed(HttpMessageNotReadableException e) {
+        String field =
+                e.getCause() instanceof JsonMappingException mapping
+                        ? mapping.getPath().stream()
+                                .map(
+                                        r ->
+                                                r.getFieldName() != null
+                                                        ? "." + r.getFieldName()
+                                                        : "[" + r.getIndex() + "]")
+                                .collect(Collectors.joining())
+                                .replaceFirst("^\\.", "")
+                        : "";
         return ResponseEntity.badRequest()
-                .body(Map.of("message", "Request contains an invalid value"));
+                .body(
+                        Map.of(
+                                "message",
+                                field.isEmpty()
+                                        ? "Request contains an invalid value"
+                                        : field + ": invalid value"));
     }
 
     @ExceptionHandler({
@@ -65,6 +85,18 @@ public class ApiErrors {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<?> unexpected(Exception e) {
+        // Spring MVC's own client errors (unknown route, wrong method, bad media type) keep
+        // their 4xx status instead of being reported as server failures.
+        if (e instanceof ErrorResponse error && error.getStatusCode().is4xxClientError())
+            return ResponseEntity.status(error.getStatusCode())
+                    .body(
+                            Map.of(
+                                    "message",
+                                    error.getStatusCode().value() == 404
+                                            ? "Resource not found"
+                                            : error.getStatusCode().value() == 405
+                                                    ? "Method not supported for this resource"
+                                                    : "Request could not be processed"));
         org.slf4j.LoggerFactory.getLogger(ApiErrors.class).error("Request failed", e);
         return ResponseEntity.status(500)
                 .body(Map.of("message", "Unable to complete this request. Please try again."));

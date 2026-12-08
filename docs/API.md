@@ -34,7 +34,7 @@ Call `GET /auth/csrf`, retain its session cookie, and send the returned `token` 
 | DELETE | `/plans/{id}` | Delete owned plan | Owner |
 | GET | `/suggestions` | Up to six active products, ranked by saved-plan frequency | Signed in |
 | GET | `/reviews?targetType=PRODUCT&targetId=1` | Public author display name, rating, comment | Public |
-| POST | `/reviews` | targetType PRODUCT/STORE, targetId, rating 1–5, comment | Signed in |
+| POST | `/reviews` | targetType PRODUCT/STORE, targetId of an active product or store, rating 1–5, comment | Signed in |
 | DELETE | `/reviews/{id}` | Delete own review | Owner |
 | GET | `/admin/catalog` | All products, stores, raw inventory | Admin |
 | POST / PUT | `/admin/products` / `/admin/products/{id}` | Product fields | Admin |
@@ -48,7 +48,7 @@ Call `GET /auth/csrf`, retain its session cookie, and send the returned `token` 
 
 All list reads and mutations return the existing `ListView` shape: `{ "list": { "id", "ownerId", "name", "locality", "budget", "updatedAt" }, "items": [{ "id", "listId", "productId", "quantity", "expiryDate" }] }`. Delete-list returns `{ "ok": true }`. Item order is unspecified; use productId as the UI key. Names and localities are trimmed on full saves; rename trims the name. Money remains integer paise.
 
-A saved list can contain zero to 100 distinct products. Each line has 1–999 whole packs and an optional `expiryDate` (ISO calendar date `YYYY-MM-DD`, or null). Full saves replace it; duplicates copy it; comparisons ignore it. Adding an existing product increments its quantity; exceeding 999 returns 400 without changing the list. Full-list replacement still rejects duplicate product IDs instead of silently combining ambiguous input. Adding and changing quantities require an active catalog product. Removing, clearing, renaming and duplicating remain available when an old product is archived. A duplicate retains the archived product ID; remove it before comparing. An empty list can be saved or duplicated, but cannot be compared or saved as a priced plan.
+A saved list can contain zero to 100 distinct products. Each line has 1–999 whole packs and an optional `expiryDate` (a JSON string in ISO `YYYY-MM-DD` form between 2000-01-01 and 2099-12-31, or null; timestamps, numbers and arrays are rejected with 400). Full saves replace it; duplicates copy it; comparisons ignore it. Adding an existing product increments its quantity; exceeding 999 returns 400 without changing the list. Full-list replacement still rejects duplicate product IDs instead of silently combining ambiguous input. Adding and changing quantities require an active catalog product. Removing, clearing, renaming and duplicating remain available when an old product is archived. A duplicate retains the archived product ID; remove it before comparing. An empty list can be saved or duplicated, but cannot be compared or saved as a priced plan.
 
 Mutations lock the owned shopping-list row for the transaction. READ_COMMITTED isolation ensures an incremental request that waited for the lock reads the previous request's committed quantities. This serializes increments and other mutations of the same list without blocking edits to other lists. A full PUT intentionally replaces the whole list: a stale client's PUT can overwrite a newer edit. Use item endpoints for individual edits; full-document conflict detection is not implemented. POST add is not idempotent: do not retry an uncertain response automatically; refetch the list first.
 
@@ -70,4 +70,4 @@ To save, send `{ "name": "Weekly essentials", "request": <comparison-request>, "
 - Store: name, type ONLINE/LOCAL, address, localities, fee, deliveryMinutes, active. LOCAL fee is always normalized to zero.
 - Inventory: storeId, productId, stock, regularPrice, optional offerPrice/offerText/offerStart/offerEnd. Regular selling price cannot exceed MRP. An offer needs valid ordered dates and cannot exceed regular selling price. Clearing offerPrice removes the active discount. The server assigns updatedAt.
 
-Common status codes: 400 invalid input, 401 missing/incorrect authentication, 403 insufficient role or CSRF failure, 404 missing/unowned record, 409 duplicate email or conflicting record. Missing optional budget means no budget comparison; a zero budget remains a real zero budget.
+Common status codes: 400 invalid input, 401 missing/incorrect authentication, 403 insufficient role or CSRF failure, 404 missing/unowned record or unknown route, 405 unsupported method for a route, 409 duplicate email or conflicting record. Malformed JSON values name the offending field, for example `items[0].expiryDate: invalid value`. Missing optional budget means no budget comparison; a zero budget remains a real zero budget.

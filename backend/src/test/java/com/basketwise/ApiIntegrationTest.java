@@ -339,6 +339,111 @@ class ApiIntegrationTest {
     }
 
     @Test
+    void expiryDatesOutsideTheSupportedRangeOrFormatAreRejectedClearly() throws Exception {
+        var session = shopper();
+        String url = "/api/lists/" + emptyList(session);
+        for (String date :
+                List.of(
+                        "\"1999-12-31\"",
+                        "\"2100-01-01\"",
+                        "\"0000-01-01\"",
+                        "\"+10000-01-01\"",
+                        "\"10000-01-01\"",
+                        "\"2026-02-30\"",
+                        "\"2026-12-08T10:00:00Z\"",
+                        "20000",
+                        "99999999999",
+                        "[2026,12,8]")) {
+            var result =
+                    mvc.perform(
+                                    put(url)
+                                            .session(session)
+                                            .with(csrf())
+                                            .contentType("application/json")
+                                            .content(
+                                                    "{\"name\":\"Pantry\",\"locality\":\"Kothrud\",\"items\":[{\"productId\":2,\"quantity\":1,\"expiryDate\":"
+                                                            + date
+                                                            + "}]}"))
+                            .andReturn();
+            assertEquals(400, result.getResponse().getStatus(), date);
+            String message = body(result).path("message").asText();
+            assertTrue(
+                    message.contains("2000-01-01") || message.contains("expiryDate"),
+                    date + " -> " + message);
+        }
+        mvc.perform(
+                        post(url + "/items")
+                                .session(session)
+                                .with(csrf())
+                                .contentType("application/json")
+                                .content("{\"productId\":2,\"quantity\":1,\"expiryDate\":\"2100-01-01\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(
+                        put(url)
+                                .session(session)
+                                .with(csrf())
+                                .contentType("application/json")
+                                .content(
+                                        "{\"name\":\"Pantry\",\"locality\":\"Kothrud\",\"items\":[{\"productId\":2,\"quantity\":1,\"expiryDate\":\"2099-12-31\"},{\"productId\":3,\"quantity\":1,\"expiryDate\":\"2000-01-01\"}]}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void feedbackIsRejectedForArchivedStoresAndProducts() throws Exception {
+        var admin = login("admin@test.local", "test-fixture-password-123");
+        long storeId =
+                body(mvc.perform(
+                                        post("/api/admin/stores")
+                                                .session(admin)
+                                                .with(csrf())
+                                                .contentType("application/json")
+                                                .content(
+                                                        "{\"name\":\"Closing store\",\"type\":\"ONLINE\",\"address\":\"Test\",\"localities\":\"Kothrud\",\"fee\":1000,\"deliveryMinutes\":30,\"active\":true}"))
+                                .andExpect(status().isOk())
+                                .andReturn())
+                        .path("id")
+                        .asLong();
+        mvc.perform(delete("/api/admin/stores/" + storeId).session(admin).with(csrf()))
+                .andExpect(status().isOk());
+        var product = new Models.Product();
+        product.name = "Archived fixture";
+        product.brand = "Test fixture";
+        product.packSize = "1 kg";
+        product.category = "Test";
+        product.imageUrl = "/images/rice.svg";
+        product.mrp = 10000;
+        product.active = false;
+        productRepository.saveAndFlush(product);
+        var shopper = shopper();
+        for (String target :
+                List.of(
+                        "\"targetType\":\"STORE\",\"targetId\":" + storeId,
+                        "\"targetType\":\"PRODUCT\",\"targetId\":" + product.id))
+            mvc.perform(
+                            post("/api/reviews")
+                                    .session(shopper)
+                                    .with(csrf())
+                                    .contentType("application/json")
+                                    .content("{" + target + ",\"rating\":4,\"comment\":\"Late\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(
+                            jsonPath("$.message")
+                                    .value("Feedback target does not exist or is no longer available"));
+    }
+
+    @Test
+    void unknownRoutesAndWrongMethodsAreClientErrorsNotServerErrors() throws Exception {
+        var session = shopper();
+        mvc.perform(get("/favicon.ico")).andExpect(status().isNotFound());
+        mvc.perform(get("/assets/missing.js")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/does-not-exist").session(session))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Resource not found"));
+        mvc.perform(get("/api/lists/1/name").session(session))
+                .andExpect(status().isMethodNotAllowed());
+    }
+
+    @Test
     void everyNewListEndpointEnforcesOwnershipAuthenticationAndCsrf() throws Exception {
         var owner = shopper();
         var other = shopper();

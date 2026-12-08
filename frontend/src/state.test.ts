@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { makeStore, actions } from "./state";
-import { money, expiryStatus } from "./types";
+import { money, expiryStatus, validExpiryDate } from "./types";
 describe("shopping draft", () => {
   it("combines identical products and clamps whole-pack quantities", () => {
     const s = makeStore();
@@ -31,6 +31,26 @@ describe("shopping draft", () => {
     expect(expiryStatus("2026-11-02", today)?.label).toContain("today");
     expect(expiryStatus("2026-11-05", today)?.tone).toBe("soon");
     expect(expiryStatus("2026-11-06", today)?.tone).toBe("fresh");
+  });
+  it("keeps two-digit years and rejects impossible dates", () => {
+    const today = new Date(2026, 10, 2);
+    expect(expiryStatus("0027-11-05", today)?.label).toContain("27");
+    expect(expiryStatus("0027-11-05", today)?.label).not.toContain("1927");
+    expect(expiryStatus("2026-02-30", today)).toBeNull();
+    expect(expiryStatus("20271-11-05", today)).toBeNull();
+  });
+  it("accepts only empty or in-range expiry dates", () => {
+    for (const ok of [null, undefined, "", "2000-01-01", "2099-12-31"])
+      expect(validExpiryDate(ok)).toBe(true);
+    for (const bad of [
+      "1999-12-31",
+      "2100-01-01",
+      "0027-11-05",
+      "20271-11-05",
+      "2026-02-30",
+      "2026-12-08T10:00",
+    ])
+      expect(validExpiryDate(bad)).toBe(false);
   });
   it("preserves paise and clears private state on sign out", () => {
     const s = makeStore();

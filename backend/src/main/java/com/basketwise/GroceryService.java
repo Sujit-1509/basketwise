@@ -2,7 +2,12 @@ package com.basketwise;
 
 import com.basketwise.ComparisonEngine.*;
 import com.basketwise.Models.*;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -65,8 +70,35 @@ public class GroceryService {
 
     record Me(UserView user) {}
 
+    static final LocalDate EARLIEST_EXPIRY = LocalDate.of(2000, 1, 1);
+    static final LocalDate LATEST_EXPIRY = LocalDate.of(2099, 12, 31);
+
+    /** Accepts only an ISO "YYYY-MM-DD" string (or null), not timestamps, numbers or arrays. */
+    static class IsoDate extends StdDeserializer<LocalDate> {
+        IsoDate() {
+            super(LocalDate.class);
+        }
+
+        @Override
+        public LocalDate deserialize(JsonParser p, DeserializationContext ctxt)
+                throws java.io.IOException {
+            if (!p.hasToken(JsonToken.VALUE_STRING))
+                return (LocalDate) ctxt.handleUnexpectedToken(LocalDate.class, p);
+            String text = p.getText().trim();
+            if (text.isEmpty()) return null;
+            try {
+                return LocalDate.parse(text);
+            } catch (DateTimeException e) {
+                return (LocalDate)
+                        ctxt.handleWeirdStringValue(LocalDate.class, text, "not a YYYY-MM-DD date");
+            }
+        }
+    }
+
     record Line(
-            @NotNull Long productId, @Min(1) @Max(999) int quantity, LocalDate expiryDate) {}
+            @NotNull Long productId,
+            @Min(1) @Max(999) int quantity,
+            @JsonDeserialize(using = IsoDate.class) LocalDate expiryDate) {}
 
     record ListInput(
             @NotBlank @Size(max = 100) String name,
@@ -212,6 +244,18 @@ public class GroceryService {
             throw new IllegalArgumentException("A product no longer exists or is inactive");
     }
 
+    void validateExpiryDates(List<Line> lines) {
+        if (lines.stream()
+                .map(Line::expiryDate)
+                .anyMatch(
+                        d ->
+                                d != null
+                                        && (d.isBefore(EARLIEST_EXPIRY)
+                                                || d.isAfter(LATEST_EXPIRY))))
+            throw new IllegalArgumentException(
+                    "Expiry dates must be between " + EARLIEST_EXPIRY + " and " + LATEST_EXPIRY);
+    }
+
     Result calculate(CompareInput input) {
         validateLines(input.items());
         Instant now = Instant.now();
@@ -307,6 +351,7 @@ public class GroceryService {
 
     ListView writeList(ShoppingList l, ListInput input) {
         validateLines(input.items());
+        validateExpiryDates(input.items());
         l.name = input.name().trim();
         l.locality = input.locality().trim();
         l.budget = input.budget();
@@ -376,6 +421,7 @@ public class GroceryService {
     ListView addListItem(Long id, Line input, Authentication a) {
         var l = ownList(id, a);
         validateLines(List.of(input));
+        validateExpiryDates(List.of(input));
         var existing = items.findByListId(id);
         var line =
                 existing.stream()
@@ -525,10 +571,13 @@ public class GroceryService {
     }
 
     Review addReview(@Valid Review input, Authentication a) {
-        if (input.targetType.equals("PRODUCT")
-                ? !products.existsById(input.targetId)
-                : !stores.existsById(input.targetId))
-            throw new IllegalArgumentException("Feedback target does not exist");
+        boolean available =
+                input.targetType.equals("PRODUCT")
+                        ? products.findById(input.targetId).filter(p -> p.active).isPresent()
+                        : stores.findById(input.targetId).filter(s -> s.active).isPresent();
+        if (!available)
+            throw new IllegalArgumentException(
+                    "Feedback target does not exist or is no longer available");
         input.id = null;
         input.ownerId = current(a).id;
         input.createdAt = Instant.now();

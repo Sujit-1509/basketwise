@@ -123,19 +123,43 @@ export interface Review {
   createdAt: string;
 }
 export const EXPIRY_SOON_DAYS = 3;
+// Must match GroceryService.EARLIEST_EXPIRY / LATEST_EXPIRY.
+export const EXPIRY_MIN = "2000-01-01";
+export const EXPIRY_MAX = "2099-12-31";
 export interface ExpiryStatus {
   tone: "expired" | "soon" | "fresh";
   label: string;
+}
+// UTC midnight in ms. setUTCFullYear, unlike Date.UTC, keeps years 0-99 as-is.
+function utcDay(year: number, monthIndex: number, day: number) {
+  const d = new Date(0);
+  d.setUTCFullYear(year, monthIndex, day);
+  return d.getTime();
+}
+// Parses a strict "YYYY-MM-DD" calendar day; rejects rollovers like 2026-02-30.
+function parseDay(date: string | null | undefined): number | null {
+  const m = date ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) : null;
+  if (!m) return null;
+  const time = utcDay(+m[1], +m[2] - 1, +m[3]);
+  const d = new Date(time);
+  return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]
+    ? time
+    : null;
+}
+export function validExpiryDate(date: string | null | undefined) {
+  return (
+    !date ||
+    (parseDay(date) !== null && date >= EXPIRY_MIN && date <= EXPIRY_MAX)
+  );
 }
 // Expiry dates are calendar days ("YYYY-MM-DD"), compared in local time.
 export function expiryStatus(
   date: string | null | undefined,
   today = new Date(),
 ): ExpiryStatus | null {
-  const m = date ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) : null;
-  if (!m) return null;
-  const expiry = Date.UTC(+m[1], +m[2] - 1, +m[3]);
-  const now = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const expiry = parseDay(date);
+  if (expiry === null) return null;
+  const now = utcDay(today.getFullYear(), today.getMonth(), today.getDate());
   const days = Math.round((expiry - now) / 86400000);
   const when = new Date(expiry).toLocaleDateString("en-IN", {
     day: "numeric",
